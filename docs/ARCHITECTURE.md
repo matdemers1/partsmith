@@ -60,7 +60,7 @@ optional studio UI in `src/web/` (v0.5.0).
 | `vars_store.py` | A design's variable sets (`vars.json`) and the `vars` object a build reads through, which records every read | standard library only |
 | `comments_store.py` | Comment threads pinned to a version, point, normal and face (`comments.json`) | `design_store` |
 | `mesh.py` | Per-face tessellation and sampled edges for the browser viewer | numpy |
-| `web/` | The studio: static ES modules (Preact + htm, three.js), vendored as one bundle; served at `/ui/` only with `PARTSMITH_UI=1` | the REST routes |
+| `web/` | The studio: static ES modules (Preact + three.js vendored as one MIT bundle, our own `html.js` templates); served at `/ui/` only with `PARTSMITH_UI=1` | the REST routes |
 | `__init__.py` | `__version__`, the single source the release guard checks | none |
 
 `design_store.py`, `bed_fit.py`, `vars_store.py`, `comments_store.py` and
