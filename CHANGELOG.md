@@ -26,6 +26,10 @@ this project follows semver-ish conventions (see [`ROADMAP.md`](ROADMAP.md)).
 ### Fixed
 - Two saves of one design at the same moment could pick the same version
   number, and the second overwrote the first. Saves now take turns.
+- A 3MF of a labelled shape (`shape.label = "lid"`) had two `name`
+  attributes on its object: build123d writes one from the label and
+  `write_3mf` added another. A repeated attribute is invalid XML, which
+  slicers can reject. The writer now keeps one, the model's name.
 
 ## [0.5.0] — 2026-12-17
 
