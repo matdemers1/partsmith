@@ -147,11 +147,15 @@ class CADEngine:
         self.active: Optional[str] = None
 
     @one_at_a_time
-    def execute_code(self, code: str, name: str = "default") -> dict:
+    def execute_code(
+        self, code: str, name: str = "default", inject: Optional[dict] = None,
+    ) -> dict:
         """
         Run user-supplied build123d code. The code may assign the final
         shape to a variable named `result` (preferred), or any
         Part / Solid / Compound — the last one defined is captured.
+        ``inject`` adds names to the code's namespace (#51: ``params``,
+        ``variant``, ``row``).
 
         Returns:
             {"success": bool, "stdout": str, "error": str | None,
@@ -197,6 +201,7 @@ class CADEngine:
             # #51: result = parts(body=..., lid=as_part(...)).
             from .assembly import NAMESPACE as _PARTS_NAMESPACE
             namespace.update(_PARTS_NAMESPACE)
+            namespace.update(inject or {})
 
             exec(code, namespace)
 

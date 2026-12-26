@@ -96,6 +96,7 @@ from .design_store import DesignStore, versioned_name_warning
 from .fit_check import check_fit
 from .host_check import HostCheckMiddleware, parse_allowed_hosts
 from .mcp_transport import build_mcp
+from .params_store import KEY_PATTERN
 from .printability import analyze as analyze_printability
 from .renderer import (
     render_2d,
@@ -220,6 +221,8 @@ class CreateModelRequest(BaseModel):
     # #51: keep this build as a version (see Versions.run).
     message: str = Field("", max_length=300)
     save: Optional[bool] = None  # None = PARTSMITH_AUTOSAVE
+    variant_set: Optional[str] = Field(None, pattern=KEY_PATTERN)
+    variant: Optional[str] = Field(None, pattern=KEY_PATTERN)
 
 
 class RenderRequest(BaseModel):
@@ -316,7 +319,10 @@ def health():
 
 @app.post("/model/create")
 def create_model(req: CreateModelRequest):
-    result = versions.run(req.code, req.name, message=req.message, via="rest", save=req.save)
+    result = versions.run(
+        req.code, req.name, message=req.message, via="rest", save=req.save,
+        variant_set=req.variant_set, variant=req.variant,
+    )
     if result["success"] and result["geometry"]:
         state = engine.get(req.name)
         if state and state.shape:
@@ -596,7 +602,7 @@ def serve_workspace_file(filename: str):
 def save_design(req: SaveDesignRequest):
     """Save a design version. v0.2.7: optional version param."""
     geometry = None
-    execution_result = engine.execute_code(req.code, req.name)
+    execution_result = versions.run(req.code, req.name, save=False)
     if execution_result.get("success") and execution_result.get("geometry"):
         geometry = execution_result["geometry"]
 
@@ -606,6 +612,7 @@ def save_design(req: SaveDesignRequest):
             req.code,
             message=req.message,
             via="rest",
+            **versions.built_with(execution_result),
             description=req.description,
             geometry=geometry,
             version=req.version,
@@ -726,7 +733,7 @@ def load_and_execute_design(
     except ValueError as e:
         raise HTTPException(400, str(e))
 
-    result = engine.execute_code(code, name)
+    result = versions.load(code, name, metadata)
     if result["success"] and result["geometry"]:
         state = engine.get(name)
         if state and state.shape:
@@ -746,6 +753,72 @@ def load_and_execute_design(
     result["loaded_from"] = "design_store"
     result["design_metadata"] = metadata.to_dict()
     return result
+
+
+# ── #51: a design's parameters ──────────────────────────────
+
+class ParamValuesRequest(BaseModel):
+    """{row: {column: value}} for a table, {column: value} for values."""
+    values: dict = Field(default_factory=dict)
+    kind: Optional[str] = Field(None, pattern=r"^(table|values)$")
+    description: Optional[str] = Field(None, max_length=500)
+    columns: Optional[list[Union[str, dict]]] = Field(None, max_length=200)
+    row_labels: Optional[dict[str, str]] = None
+    rebuild: bool = True
+
+
+class RebuildRequest(BaseModel):
+    message: str = Field("", max_length=300)
+
+
+def _design_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(
+            500, f"Save failed: {e}. Check that {store.designs_dir} is writable by uid 1000.",
+        )
+
+
+@app.get("/design/{name}/params")
+def list_design_params(name: str):
+    """A design's parameter sets. Parity with partsmith_list_params."""
+    _validate_name(name)
+    return _design_call(versions.list_params, name)
+
+
+@app.patch("/design/{name}/params/{set_name}")
+def set_design_params(name: str, set_name: str, req: ParamValuesRequest):
+    """Merge values into a set, creating it, its rows and columns as
+    needed. When the latest version read a changed value it is rebuilt as
+    the next version. Parity with partsmith_set_params."""
+    _validate_name(name)
+    return _design_call(
+        versions.set_params, name, set_name, req.values, rebuild=req.rebuild, via="rest",
+        kind=req.kind, description=req.description, columns=req.columns,
+        row_labels=req.row_labels,
+    )
+
+
+@app.delete("/design/{name}/params/{set_name}")
+def delete_design_params(name: str, set_name: str):
+    """Delete one parameter set. Parity with partsmith_delete_params."""
+    _validate_name(name)
+    if not _design_call(versions.delete_params, name, set_name):
+        raise HTTPException(404, f"Parameter set not found: {set_name}")
+    return {"deleted": True, "name": name, "set_name": set_name}
+
+
+@app.post("/design/{name}/rebuild")
+def rebuild_design(name: str, req: RebuildRequest):
+    """Build the latest source with current parameter values as the next
+    version. Parity with partsmith_rebuild_design."""
+    _validate_name(name)
+    return _design_call(versions.rebuild, name, message=req.message, via="rest")
 
 
 # ── v0.2: MCP transport mount ───────────────────

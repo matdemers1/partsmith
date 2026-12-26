@@ -121,6 +121,10 @@ class DesignMetadata:
     message: str = ""  # one line: what changed in this version
     via: str = ""  # "mcp" | "rest" | "" (saved before #51)
     parent: Optional[int] = None  # version this one was derived from
+    # #51: what it was built with (see params_store).
+    params_used: Optional[dict] = field(default=None)  # {"set.row.col": value}
+    variant_set: Optional[str] = None  # table the design builds per row of
+    variant: Optional[str] = None  # row the saved geometry was built for
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -131,6 +135,7 @@ class DesignMetadata:
         known = {
             "name", "version", "created_at", "last_modified",
             "description", "geometry", "message", "via", "parent",
+            "params_used", "variant_set", "variant",
         }
         clean = {k: v for k, v in d.items() if k in known}
         if "name" not in clean:
@@ -288,6 +293,9 @@ class DesignStore:
         message: str = "",
         via: str = "",
         parent: Optional[int] = None,
+        params_used: Optional[dict] = None,
+        variant_set: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> DesignMetadata:
         """Save a design version. Returns the persisted metadata.
 
@@ -302,7 +310,8 @@ class DesignStore:
             version: "auto" (default) appends the next unused version;
                      an int targets that specific slot, overwriting any
                      existing content at that version.
-            message, via, parent: #51 provenance; see DesignMetadata.
+            message, via, parent, params_used, variant_set, variant:
+                #51 provenance; see DesignMetadata.
 
         Raises:
             ValueError: invalid name or version arg.
@@ -356,6 +365,9 @@ class DesignStore:
             message=message,
             via=via,
             parent=parent,
+            params_used=params_used,
+            variant_set=variant_set,
+            variant=variant,
         )
 
         # Source first (truth), then sidecar
@@ -480,8 +492,12 @@ class DesignStore:
                 vp.unlink()
                 deleted = True
 
-        # Clean up empty design dir (last version was just removed)
+        # Clean up the design dir once its last version is gone (#51: its
+        # parameters go too). Only when this call removed it: parameters
+        # may be set before a design's first build.
         d = self._design_dir(name)
+        if deleted and d.exists() and not any(d.glob("v*.py")):
+            (d / "params.json").unlink(missing_ok=True)
         if d.exists() and not any(d.iterdir()):
             d.rmdir()
 
@@ -490,6 +506,13 @@ class DesignStore:
     def history(self, name: str) -> list[DesignMetadata]:
         """#51: metadata for every version, oldest first."""
         return [self.load(name, version=v)[1] for v in self.list_versions(name)]
+
+    def params_path(self, name: str, for_write: bool = False) -> Path:
+        """#51: a design's parameters, beside its versions."""
+        if for_write and self._is_legacy(name):
+            # A {name}/ folder would hide the flat-layout version.
+            self._migrate_legacy(name)
+        return self._design_dir(name) / "params.json"
 
     def list_all(self) -> list[DesignMetadata]:
         """List all saved designs (latest version of each) sorted by name.

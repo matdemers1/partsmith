@@ -42,15 +42,16 @@ stateful long-poll that hung strict clients.
 
 ## 2. Components
 
-About 4,000 lines of Python in sixteen modules under `src/`.
+About 5,700 lines of Python in seventeen modules under `src/`.
 
 | Module | Holds | Depends on |
 |---|---|---|
 | `server.py` | The FastAPI app, request schemas, every REST route, the Host allow-list and body-size middleware, the MCP mount | all of the below |
-| `mcp_transport.py` | `build_mcp()`: the 22 `partsmith_*` tools, the file-response contract (section 5), the opt-in preview | engine, store, renderer, analysis modules |
+| `mcp_transport.py` | `build_mcp()`: the 26 `partsmith_*` tools, the file-response contract (section 5), the opt-in preview | engine, store, renderer, analysis modules |
 | `cad_engine.py` | `CADEngine`: code execution, the model registry, measure, export | build123d |
 | `design_store.py` | `DesignStore`: versioned source on disk, diff, the versioned-name warning | standard library only |
 | `versions.py` | `Versions`: builds kept as versions when asked (`PARTSMITH_AUTOSAVE` / `save`), and where each came from; shared by REST and MCP | engine, store |
+| `params_store.py` | A design's parameters (`params.json`) and the `params` object a build reads through, which records every read | standard library only |
 | `renderer.py` | 3D, 2D, multiview, section and drawing renders to PNG | matplotlib (Agg), trimesh, numpy |
 | `printability.py` | Watertight, manifold and minimum-dimension checks | trimesh, `bed_fit` |
 | `bed_fit.py` | Build-volume fit, including 90° reorientations | standard library only |
@@ -63,10 +64,9 @@ About 4,000 lines of Python in sixteen modules under `src/`.
 | `host_check.py` | `HostCheckMiddleware`: refuses any Host not in `PARTSMITH_ALLOWED_HOSTS` | standard library only |
 | `__init__.py` | `__version__`, the single source the release guard checks | none |
 
-`design_store.py`, `versions.py`, `bed_fit.py`, `safe_paths.py` and
-`host_check.py` import
-nothing heavy on purpose: their tests run in the lightweight CI job without
-build123d or OpenCascade installed.
+`design_store.py`, `versions.py`, `params_store.py`, `bed_fit.py`,
+`safe_paths.py` and `host_check.py` import nothing heavy on purpose: their
+tests run in the lightweight CI job without build123d or OpenCascade installed.
 
 ## 3. State
 
@@ -83,7 +83,8 @@ different things.
 Source files are the truth. A sidecar records the description and a geometry
 snapshot (bounding box, volume, surface area, face, edge and vertex counts),
 which is what lets `diff_designs` report geometry deltas without re-executing
-either version. It also records the version's `message`, `via` and `parent`. A missing or corrupt sidecar is rebuilt from defaults. Designs
+either version. It also records the version's `message`, `via` and `parent`, and the
+parameter values the build read, which it is loaded with later. A missing or corrupt sidecar is rebuilt from defaults. Designs
 saved in the flat pre-0.2.7 layout are read as version 1 and migrated on their
 next save.
 

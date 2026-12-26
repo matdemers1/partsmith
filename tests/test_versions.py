@@ -13,8 +13,8 @@ import pytest
 class FakeEngine:
     """Runs code; "shape" is whatever `result` is."""
 
-    def execute_code(self, code, name="default"):
-        ns = {}
+    def execute_code(self, code, name="default", inject=None):
+        ns = dict(inject or {})
         try:
             exec(code, ns)
         except Exception as e:
@@ -120,3 +120,100 @@ def test_designs_dir_can_leave_the_workspace(tmp_path: Path):
     s.save("box", "v1")
     assert (tmp_path / "kept" / "box" / "v1.py").exists()
     assert not (tmp_path / "ws" / "designs").exists()
+
+
+# ── a design's parameters ─────────────────────────────────
+
+
+@pytest.fixture
+def chute(versions):
+    versions.set_params("chute", "printers", {"h2s": {"w": 62}, "x1c": {"w": 54}})
+    versions.set_params("chute", "fit", {"wall": 2}, kind="values")
+    return versions
+
+
+def _size(result):
+    assert result["success"], result["error"]
+    return result["geometry"]["volume_mm3"]
+
+
+def test_variants_build_per_row_and_stick(chute):
+    r = chute.run("result = row.w", "chute", save=True, variant_set="printers")
+    assert (r["variant"], _size(r)) == ("h2s", 62)
+    r = chute.run("result = row.w + 1", "chute", save=True, variant="x1c")
+    assert r["variant_set"] == "printers" and _size(r) == 55
+    assert "nope" in chute.run("result = 1", "chute", variant_set="nope")["error"]
+    assert "not a table" in chute.run("result = 1", "chute", variant_set="fit")["error"]
+
+    # Deleting the table doesn't leave the design unbuildable.
+    assert chute.delete_params("chute", "printers")
+    assert _size(chute.run("result = 1", "chute")) == 1
+
+
+def test_a_changed_value_rebuilds_the_version_that_read_it(chute):
+    chute.run("result = params.printers.h2s.w", "chute", save=True)
+    out = chute.set_params("chute", "printers", {"h2s": {"w": 70}}, via="rest")
+    assert out["affects_latest"] == ["printers.h2s.w"]
+    assert out["rebuilt"]["version"] == 2 and _size(out["rebuilt"]) == 70
+    last = chute.history("chute")[-1]
+    assert last["message"] == "Parameters changed: printers.h2s.w 62→70"
+    assert (last["via"], last["parent"]) == ("rest", 1)
+
+    # One it didn't read changes nothing.
+    out = chute.set_params("chute", "printers", {"x1c": {"w": 1}})
+    assert out["affects_latest"] == [] and "rebuilt" not in out
+
+    # rebuild=False only marks it, until asked.
+    out = chute.set_params("chute", "printers", {"h2s": {"w": 80}}, rebuild=False)
+    assert "rebuilt" not in out
+    assert chute.history("chute")[-1]["stale_params"] == ["printers.h2s.w"]
+    assert _size(chute.rebuild("chute")) == 80
+    assert chute.history("chute")[-1]["stale_params"] == []
+
+
+def test_a_version_loads_with_its_own_values(chute):
+    code = "result = params.fit.wall * row.w"
+    chute.run(code, "chute", save=True, variant_set="printers", variant="x1c")
+    chute.set_params("chute", "fit", {"wall": 3}, rebuild=False)
+    chute.set_params("chute", "printers", {"x1c": {"w": 1}}, rebuild=False)
+    source, meta = chute.store.load("chute")
+    assert _size(chute.load(source, "chute", meta)) == 108
+    # Even once the sets are gone.
+    assert chute.delete_params("chute", "fit") and chute.delete_params("chute", "printers")
+    assert _size(chute.load(source, "chute", meta)) == 108
+
+
+def test_same_code_with_new_values_is_a_new_version(chute):
+    chute.run("result = params.fit.wall", "chute", save=True)
+    assert "Unchanged" in chute.run("result = params.fit.wall", "chute", save=True)["version_note"]
+    chute.set_params("chute", "fit", {"wall": 5}, rebuild=False)
+    assert chute.run("result = params.fit.wall", "chute", save=True)["version"] == 2
+
+
+def test_parameters_set_before_the_first_build_survive_a_missed_delete(chute):
+    """Deleting a version that isn't there must not take the parameters
+    with it (#55 review)."""
+    assert chute.store.delete("chute", version=1) is False
+    assert len(chute.list_params("chute")["sets"]) == 2
+
+    # Removing the last version does; so does deleting the design.
+    chute.run("result = 1", "chute", save=True)
+    chute.run("result = 2", "chute", save=True)
+    assert chute.store.delete("chute", version=1)
+    assert len(chute.list_params("chute")["sets"]) == 2
+    assert chute.store.delete("chute", version=2)
+    assert not (chute.store.designs_dir / "chute").exists()
+
+
+def test_parameters_on_a_flat_layout_design_keep_its_version(versions):
+    (versions.store.designs_dir / "old.py").write_text("result = 7")
+    versions.set_params("old", "fit", {"wall": 2}, kind="values")
+    assert versions.store.list_versions("old") == [1]
+    assert versions.store.load("old")[0] == "result = 7"
+
+
+def test_an_invalid_name_is_the_engines_to_refuse(versions, monkeypatch):
+    seen = []
+    monkeypatch.setattr(versions.engine, "execute_code", lambda *a, **k: seen.append(a) or {})
+    versions.run("result = 1", "../x")
+    assert seen == [("result = 1", "../x")] and not list(versions.store.designs_dir.iterdir())

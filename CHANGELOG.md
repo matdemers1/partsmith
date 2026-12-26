@@ -41,6 +41,18 @@ this project follows semver-ish conventions (see [`ROADMAP.md`](ROADMAP.md)).
 - **All parts in one 3MF** (#51): `all_parts=true` on `partsmith_export`
   and `/export` writes every part laid flat, side by side, one named
   object each. No bed size is checked.
+- **A design's own parameters** (#51), in `designs/{name}/params.json`:
+  "values" sets and "table" sets (rows sharing columns, e.g. one per
+  printer), read in code as `params.fit.wall` / `params.printers.h2s.w`.
+  `variant_set` builds a design once per row of a table, with `variant`
+  and `row` in scope. A version records the values it read
+  (`params_used`) and loads with them later, even if the sets have
+  changed or gone; changing a value the latest version read rebuilds it
+  as the next version. MCP `partsmith_list_params`, `_set_params`,
+  `_delete_params`, `_rebuild_design`; REST under `/design/{name}/params`
+  and `/design/{name}/rebuild`. Why: one source serving several printers
+  was being done with hand-rolled switches, and tuning a dimension meant
+  editing code.
 
 ### Changed
 - Builds, measures, exports, renders and the fit and printability checks
@@ -49,8 +61,10 @@ this project follows semver-ish conventions (see [`ROADMAP.md`](ROADMAP.md)).
   stops two builds at once from mixing up their captured output.
 - A build's namespace gains `parts`, `as_part`, `slide_in`, `snap_in`,
   `hinge`, `screw_in` and `twist_lock`; code that defines its own names
-  still wins. `result = {name: shape}` is now a multi-part design. It
+  still wins. It also gains `params`, `variant` and `row` (the last two
+  `None` unless a variant is being built). `result = {name: shape}` is now a multi-part design. It
   used to register the dict itself, with no geometry.
+- Deleting a design's last version also deletes its parameters.
 
 ### Fixed
 - Two saves of one design at the same moment could pick the same version

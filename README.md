@@ -216,6 +216,28 @@ result = parts(body=body, lid=as_part(lid, print_rotation=(180, 0, 0)))
   cap=as_part(cap, motion=twist_lock(point=(15, 0, 33), axis=(0, 0, -1), travel=10, angle=45)),
   ```
 
+## Parameters and variants (unreleased)
+
+A design can read its numbers from `params` instead of hard-coding them.
+They belong to that design and live beside its versions, in
+`designs/{name}/params.json`:
+
+```python
+# values set "fit": params.fit.wall   table "printers", one row per printer
+w = params.printers.h2s.chute_w + 2 * params.fit.wall
+```
+
+- **Set them** with `partsmith_set_params` or
+  `PATCH /design/{name}/params/{set}`, before the first build or after.
+- **A change makes a version.** When the latest version read the value, it
+  is rebuilt as the next version ("printers.h2s.chute_w 62→64");
+  `rebuild=false` only marks it out of date (`stale_params` in `history`).
+- **Old versions stay as they were.** Each records the values it read and
+  loads with them, even after a set is changed or deleted.
+- **Variants**: build with `variant_set="printers"` and the code also sees
+  `variant` (the row key) and `row` (`row.chute_w`); `variant` picks the
+  row. Later builds of the design keep its `variant_set`.
+
 ## Design store + versioning
 
 Models live in memory and are wiped on container restart. **Designs**
@@ -274,6 +296,9 @@ designs/bracket/
 | `/design/{name}/load` | POST | Load + execute a design as a model (`?version=N`) | v0.2.4 |
 | `/design/{name}/versions` | GET | List version numbers, with each version's `history` (`message`, `via`, `parent`, geometry) | v0.2.7 (history unreleased) |
 | `/design/{name}/diff` | GET | Diff two versions (`?v1=&v2=`) | v0.2.7 |
+| `/design/{name}/params` | GET | A design's parameter sets | Unreleased |
+| `/design/{name}/params/{set}` | PATCH / DELETE | Merge values into a set (rebuilds the latest version when it read a changed one; `rebuild=false` to skip) / delete it | Unreleased |
+| `/design/{name}/rebuild` | POST | Latest source + current parameters → next version | Unreleased |
 
 ## MCP tools
 
@@ -304,6 +329,8 @@ All prefixed `partsmith_` to avoid collisions in multi-server setups.
 | `partsmith_delete_design` | Delete a design / version | v0.2.4 |
 | `partsmith_list_versions` | List a design's versions, with their `history` | v0.2.7 (history unreleased) |
 | `partsmith_diff_designs` | Diff two versions (source + geometry deltas) | v0.2.7 |
+| `partsmith_list_params` / `_set_params` / `_delete_params` | A design's parameter sets | Unreleased |
+| `partsmith_rebuild_design` | Latest source + current parameters → next version | Unreleased |
 
 ### File handoff: inline vs URL
 

@@ -40,7 +40,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import __version__
 from .cad_engine import CADEngine
-from .design_store import DesignStore, versioned_name_warning
+from .design_store import DesignMetadata, DesignStore, versioned_name_warning
 from .fit_check import check_fit
 from .printability import analyze as analyze_printability
 from .renderer import (
@@ -145,8 +145,17 @@ def build_mcp(
         include_preview: bool = False,
         message: str = "",
         save: Optional[bool] = False,
+        variant_set: Optional[str] = None,
+        variant: Optional[str] = None,
+        loaded: Optional[DesignMetadata] = None,
     ) -> dict:
-        result = versions.run(code, name, message=message, via="mcp", save=save)
+        if loaded is not None:
+            result = versions.load(code, name, loaded)
+        else:
+            result = versions.run(
+                code, name, message=message, via="mcp", save=save,
+                variant_set=variant_set, variant=variant,
+            )
         if include_preview and result.get("success") and result.get("geometry"):
             state = engine.get(name)
             if state and state.shape:
@@ -191,6 +200,8 @@ def build_mcp(
         include_preview: bool = False,
         message: str = "",
         save: Optional[bool] = None,
+        variant_set: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> dict:
         """Execute build123d Python code and register the resulting shape.
 
@@ -229,6 +240,15 @@ def build_mcp(
         (same step: together). Then partsmith_check_assembly says whether
         the parts collide or are too tight where they sit.
 
+        Parameters: ``params`` holds this design's own named numbers
+        (partsmith_set_params / partsmith_list_params). Keep the sizes a
+        person may want to tune there instead of in the code:
+        ``params.fit.clearance``, ``params.printers.h2s.chute_w``.
+        ``variant_set`` names a table to build the design once per row of
+        (e.g. "printers"); the code then also sees ``variant`` (the row
+        key) and ``row`` (``row.chute_w``). Later builds of the same
+        design keep its variant_set.
+
         Naming: pick one stable name per design ("bracket", not
         "bracket_v2") and keep re-using it as you iterate. The design
         store versions automatically; encoding a version in the name
@@ -244,9 +264,12 @@ def build_mcp(
                 want to see the model.
             message: What this build changed, one line (for its version).
             save: Keep this build as a version; default PARTSMITH_AUTOSAVE.
+            variant_set: Parameter table to build per row of (optional).
+            variant: Row of variant_set to build (default first row).
         """
         return _do_create(
             code, name, include_preview=include_preview, message=message, save=save,
+            variant_set=variant_set, variant=variant,
         )
 
     @mcp.tool()
@@ -256,16 +279,19 @@ def build_mcp(
         include_preview: bool = False,
         message: str = "",
         save: Optional[bool] = None,
+        variant_set: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> dict:
         """Re-execute build123d code under an existing model name.
 
         See partsmith_create_model for ``include_preview`` (default
-        False; opt in for a small inline preview), ``message`` and
-        ``save``. When builds are kept as versions, always pass a
+        False; opt in for a small inline preview), ``message``, ``save``,
+        ``variant_set`` and ``variant``. When builds are kept as versions, always pass a
         one-line ``message`` saying what changed.
         """
         return _do_create(
             code, name, include_preview=include_preview, message=message, save=save,
+            variant_set=variant_set, variant=variant,
         )
 
     @mcp.tool()
@@ -712,7 +738,7 @@ def build_mcp(
             metadata (dict including version, created_at, last_modified).
         """
         geometry = None
-        execution_result = engine.execute_code(code, name)
+        execution_result = versions.run(code, name, save=False)
         if execution_result.get("success") and execution_result.get("geometry"):
             geometry = execution_result["geometry"]
 
@@ -720,6 +746,7 @@ def build_mcp(
             metadata = versions.save(
                 name, code, description=description, geometry=geometry,
                 version=version, message=message, via="mcp",
+                **versions.built_with(execution_result),
             )
         except ValueError as e:
             return {"error": f"Invalid name or version: {e}"}
@@ -774,7 +801,7 @@ def build_mcp(
         except ValueError as e:
             return {"error": f"Invalid name or version: {e}"}
 
-        result = _do_create(code, name, include_preview=include_preview)
+        result = _do_create(code, name, include_preview=include_preview, loaded=metadata)
         result["loaded_from"] = "design_store"
         result["design_metadata"] = metadata.to_dict()
         return result
@@ -799,7 +826,9 @@ def build_mcp(
             name, versions (list[int], sorted ascending).
             Empty list if the design has no saved versions.
             history (list, oldest first): each version's metadata --
-            message, via (mcp / rest), parent, created_at, geometry.
+            message, via (mcp / rest), parent, created_at, geometry, the
+            parameter values it read (params_used) and which of those
+            have changed since (stale_params).
         """
         try:
             numbers = store.list_versions(name)
@@ -874,5 +903,99 @@ def build_mcp(
         except OSError as e:
             return {"error": f"Delete failed: {e}"}
         return {"deleted": deleted, "name": name, "version": version}
+
+    # -- #51: a design's parameters ------------------------
+
+    @mcp.tool()
+    def partsmith_list_params(name: str, set_name: Optional[str] = None) -> dict:
+        """List a design's parameters (``params`` in its code).
+
+        Parameters belong to one design. Two kinds of set: "values" (plain
+        named numbers -- ``params.fit.clearance``) and "table" (rows
+        sharing columns, e.g. one row per printer --
+        ``params.printers.h2s.chute_w``). Columns carry a unit and
+        description.
+
+        Args:
+            name: Design identifier.
+            set_name: One set, or None (default) for all of them.
+        """
+        try:
+            return versions.list_params(name, set_name)
+        except (FileNotFoundError, ValueError) as e:
+            return {"error": str(e)}
+
+    @mcp.tool()
+    def partsmith_set_params(
+        name: str,
+        set_name: str,
+        values: dict,
+        kind: Optional[str] = None,
+        description: Optional[str] = None,
+        columns: Optional[list[Union[str, dict]]] = None,
+        row_labels: Optional[dict[str, str]] = None,
+        rebuild: bool = True,
+    ) -> dict:
+        """Create or update one of a design's parameter sets; rows and
+        columns are added as needed.
+
+        Put the numbers a person may want to tune -- sizes, clearances,
+        per-printer dimensions -- here and read them from ``params`` in
+        the code. Works before the design's first build too: set the
+        parameters, then partsmith_create_model.
+
+        Args:
+            name: Design identifier (the model name you build under).
+            set_name: e.g. "printers" or "fit" (letters, digits, _).
+            values: {row: {column: value}} for a table, e.g.
+                {"h2s": {"chute_w": 62}, "x1c": {"chute_w": 58}};
+                {column: value} for a values set, e.g. {"clearance": 0.2}.
+                Values are numbers (mm unless the unit says otherwise),
+                strings or booleans.
+            kind: "table" (default for a new set) or "values".
+            description: What the set is for.
+            columns: Optional [{key, unit, description}] to document
+                columns, e.g. [{"key": "chute_w", "unit": "mm"}].
+            row_labels: Optional {row: "Display name"}.
+            rebuild: When the latest version read a value that changed,
+                rebuild it as the next version (default True; the message
+                lists the changes) and load it as the model. False leaves
+                it marked out of date (stale_params).
+
+        Returns the set, ``changes`` [{key, old, new}], ``affects_latest``
+        and, when rebuilt, ``rebuilt`` (the build result with its version).
+        """
+        try:
+            return versions.set_params(
+                name, set_name, values, rebuild=rebuild, via="mcp", kind=kind,
+                description=description, columns=columns, row_labels=row_labels,
+            )
+        except (ValueError, OSError) as e:
+            return {"error": str(e)}
+
+    @mcp.tool()
+    def partsmith_delete_params(name: str, set_name: str) -> dict:
+        """Delete one of a design's parameter sets. Saved versions keep
+        the values they were built with and still load."""
+        try:
+            deleted = versions.delete_params(name, set_name)
+        except (ValueError, OSError) as e:
+            return {"error": str(e)}
+        return {"deleted": deleted, "name": name, "set_name": set_name}
+
+    @mcp.tool()
+    def partsmith_rebuild_design(name: str, message: str = "") -> dict:
+        """Build a design's latest source with its current parameter
+        values, saved as the next version (whatever the autosave setting).
+
+        Use after partsmith_set_params(..., rebuild=False). ``message``
+        defaults to the parameters that changed.
+        """
+        try:
+            return versions.rebuild(name, message=message, via="mcp")
+        except FileNotFoundError:
+            return {"error": f"Design not found: {name}"}
+        except (ValueError, OSError) as e:
+            return {"error": str(e)}
 
     return mcp
