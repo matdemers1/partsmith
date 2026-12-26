@@ -42,12 +42,12 @@ stateful long-poll that hung strict clients.
 
 ## 2. Components
 
-About 4,000 lines of Python in fourteen modules under `src/`.
+About 4,000 lines of Python in sixteen modules under `src/`.
 
 | Module | Holds | Depends on |
 |---|---|---|
 | `server.py` | The FastAPI app, request schemas, every REST route, the Host allow-list and body-size middleware, the MCP mount | all of the below |
-| `mcp_transport.py` | `build_mcp()`: the 21 `partsmith_*` tools, the file-response contract (section 5), the opt-in preview | engine, store, renderer, analysis modules |
+| `mcp_transport.py` | `build_mcp()`: the 22 `partsmith_*` tools, the file-response contract (section 5), the opt-in preview | engine, store, renderer, analysis modules |
 | `cad_engine.py` | `CADEngine`: code execution, the model registry, measure, export | build123d |
 | `design_store.py` | `DesignStore`: versioned source on disk, diff, the versioned-name warning | standard library only |
 | `versions.py` | `Versions`: builds kept as versions when asked (`PARTSMITH_AUTOSAVE` / `save`), and where each came from; shared by REST and MCP | engine, store |
@@ -55,13 +55,16 @@ About 4,000 lines of Python in fourteen modules under `src/`.
 | `printability.py` | Watertight, manifold and minimum-dimension checks | trimesh, `bed_fit` |
 | `bed_fit.py` | Build-volume fit, including 90° reorientations | standard library only |
 | `fit_check.py` | Interference and clearance between two models | the B-rep kernel already loaded |
+| `assembly.py` | Multi-part designs: `parts` / `as_part`, print orientation, motions, fit between parts | build123d, `fit_check` |
+| `occt.py` | `one_at_a_time`: the lock around everything that drives OCCT | standard library only |
 | `plate_export.py` | Several models as one 3MF, with placement | build123d `Mesher`, `bed_fit` |
 | `partsmith_helpers.py` | Seven helpers injected into the execution namespace | build123d |
 | `safe_paths.py` | The one name check (`is_valid_name`) and the one contained path join (`safe_join`) | standard library only |
 | `host_check.py` | `HostCheckMiddleware`: refuses any Host not in `PARTSMITH_ALLOWED_HOSTS` | standard library only |
 | `__init__.py` | `__version__`, the single source the release guard checks | none |
 
-`design_store.py`, `bed_fit.py`, `safe_paths.py` and `host_check.py` import
+`design_store.py`, `versions.py`, `bed_fit.py`, `safe_paths.py` and
+`host_check.py` import
 nothing heavy on purpose: their tests run in the lightweight CI job without
 build123d or OpenCascade installed.
 
@@ -96,7 +99,9 @@ correct for one user and is the reason the worker count is not a tuning knob.
 `CADEngine.execute_code()` runs the caller's Python with `exec` in a fresh
 namespace that already holds `from build123d import *`, `numpy as np`, and the
 seven helpers. The shape is taken from a variable named `result`, or failing
-that the last `Part`, `Solid`, `Compound` or `Shape` defined. Standard output
+that the last `Part`, `Solid`, `Compound` or `Shape` defined. When `result` is
+`parts(...)` or a dict of shapes, the model is their Compound and keeps the named
+parts beside it. Standard output
 and errors are captured and returned to the caller, so a failed build comes
 back as a traceback in the tool result, not as a server error.
 

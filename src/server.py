@@ -121,6 +121,9 @@ MAX_REQUEST_BYTES = int(os.environ.get("PARTSMITH_MAX_BODY_BYTES", str(1 * 1024 
 # the compose service name only. See src/host_check.py and SECURITY.md.
 ALLOWED_HOSTS = parse_allowed_hosts(os.environ.get("PARTSMITH_ALLOWED_HOSTS"))
 
+# A part of a multi-part design (src/assembly.py PART_NAME).
+PART_PATTERN = r"^[A-Za-z][A-Za-z0-9_]{0,31}$"
+
 _ALLOWED_EXPORT_EXTS = frozenset(("stl", "step", "3mf"))
 
 
@@ -222,6 +225,7 @@ class CreateModelRequest(BaseModel):
 class RenderRequest(BaseModel):
     name: Optional[str] = Field(None, pattern=NAME_PATTERN, max_length=64)
     view: str = Field("iso", pattern=r"^[a-z_]{1,16}$")
+    part: Optional[str] = Field(None, pattern=PART_PATTERN)  # /render/3d only
     with_dimensions: bool = True
     with_hidden: bool = True
 
@@ -243,6 +247,11 @@ class DrawingRequest(BaseModel):
 class ExportRequest(BaseModel):
     name: Optional[str] = Field(None, pattern=NAME_PATTERN, max_length=64)
     format: str = Field("stl", pattern=r"^(stl|step|3mf)$")
+    # #51 multi-part designs: one part, in print orientation unless
+    # as_modeled; or every part laid flat, side by side, in one 3MF.
+    part: Optional[str] = Field(None, pattern=PART_PATTERN)
+    as_modeled: bool = False
+    all_parts: bool = False
 
 
 class PlateExportRequest(BaseModel):
@@ -259,11 +268,20 @@ class PlateExportRequest(BaseModel):
 
 class PrintabilityRequest(BaseModel):
     name: Optional[str] = Field(None, pattern=NAME_PATTERN, max_length=64)
+    part: Optional[str] = Field(None, pattern=PART_PATTERN)
     min_wall_thickness: float = Field(0.8, ge=0.0, le=100.0)
     # v0.4.0: optional [x, y, z] build-volume override (mm), each > 0.
     bed_mm: Optional[list[Annotated[float, Field(gt=0.0, le=10000.0)]]] = Field(
         None, min_length=3, max_length=3,
     )
+
+
+class AssemblyFitRequest(BaseModel):
+    """#51: fit between the parts of one multi-part model, as assembled."""
+    name: str = Field(..., pattern=NAME_PATTERN, max_length=64)
+    min_clearance_mm: float = Field(0.2, ge=0.0, le=100.0)
+    part_a: Optional[str] = Field(None, pattern=PART_PATTERN)
+    part_b: Optional[str] = Field(None, pattern=PART_PATTERN)
 
 
 class FitRequest(BaseModel):
@@ -329,9 +347,9 @@ def list_models():
 
 
 @app.get("/model/{name}/measure")
-def measure_model(name: str = "default"):
+def measure_model(name: str = "default", part: Optional[str] = Query(None, pattern=PART_PATTERN)):
     _validate_name(name)
-    return engine.measure(name)
+    return engine.measure(name, part=part)
 
 
 # ── Rendering ──────────────────────────────────────────────
@@ -341,8 +359,13 @@ def render_3d_endpoint(req: RenderRequest):
     state = engine.get(req.name)
     if not state or not state.shape:
         raise HTTPException(404, f"No model '{req.name or 'active'}' found")
-    png = render_3d(state.shape, view=req.view)
-    path = _render_path(f"{state.name}_3d_{req.view}.png")
+    try:
+        shape = state.part_shape(req.part)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    png = render_3d(shape, view=req.view)
+    stem = f"{state.name}_{req.part}" if req.part else state.name
+    path = _render_path(f"{stem}_3d_{req.view}.png")
     _safe_write(path, png, "3D render")
     return {
         "path": str(path),
@@ -453,7 +476,8 @@ def render_all_endpoint(req: RenderRequest):
 @app.post("/export")
 def export_model(req: ExportRequest):
     try:
-        path = engine.export(req.name, req.format)
+        path = engine.export(req.name, req.format, part=req.part, as_modeled=req.as_modeled,
+                             all_parts=req.all_parts)
     except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
     except OSError as e:
@@ -502,8 +526,12 @@ def analyze_printability_endpoint(req: PrintabilityRequest):
     state = engine.get(req.name)
     if not state or not state.shape:
         raise HTTPException(404, f"No model '{req.name or 'active'}' found")
+    try:
+        shape = state.print_shape(req.part)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     return analyze_printability(
-        state.shape,
+        shape,
         min_wall_thickness_mm=req.min_wall_thickness,
         bed_mm=req.bed_mm,
     )
@@ -523,6 +551,18 @@ def analyze_fit_endpoint(req: FitRequest):
         min_clearance_mm=req.min_clearance_mm, offset_b=req.offset_b,
     )
     return {"name_a": req.name_a, "name_b": req.name_b, **out}
+
+
+@app.post("/analyze/assembly")
+def analyze_assembly_endpoint(req: AssemblyFitRequest):
+    """#51: do the parts of one loaded multi-part model fit together, as
+    assembled? Parity with partsmith_check_assembly."""
+    try:
+        return engine.check_assembly(
+            req.name, req.min_clearance_mm, part_a=req.part_a, part_b=req.part_b,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 # ── v0.2: workspace file serving ────

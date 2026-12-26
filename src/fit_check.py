@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any, Optional, Sequence
 
+from .occt import one_at_a_time
+
 # Below these, a result is numerical noise from the boolean / distance
 # solvers, not real geometry.
 _VOLUME_EPS_MM3 = 1e-6
@@ -31,6 +33,7 @@ def _bbox_dict(shape: Any) -> dict:
     }
 
 
+@one_at_a_time
 def check_fit(
     shape_a: Any,
     shape_b: Any,

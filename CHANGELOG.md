@@ -22,6 +22,35 @@ this project follows semver-ish conventions (see [`ROADMAP.md`](ROADMAP.md)).
   sidecars load unchanged.
 - `PARTSMITH_DESIGNS_DIR` moves the design store off the workspace, e.g.
   onto a backed-up folder. Default unchanged.
+- **Several parts in one design** (#51): end the code with
+  `result = parts(body=b, lid=as_part(l, color=..., print_rotation=...))`,
+  or a dict of name → shape. Parts are modeled where they sit when
+  assembled. Each keeps its own export (`part=`, laid flat for printing
+  unless `as_modeled`), measure, 3D render and printability check; every
+  other tool sees the whole design as one labelled Compound, and
+  `geometry.parts` summarises each part per version. Why: the top pain
+  from real use is multi-part designs that must mate (sw2 tray + wing +
+  bar), today split across unrelated model names with nothing tying their
+  sizes or versions together.
+- **How parts go together** (#51): `as_part(..., motion=, step=)` with
+  `slide_in`, `snap_in`, `hinge`, `screw_in` and `twist_lock`. Plain data
+  in `geometry.parts`, saved with the version.
+- **Fit between parts** (#51): `partsmith_check_assembly` and
+  `POST /analyze/assembly` check each close pair of parts as assembled:
+  `interferes`, `tight`, `touching` or `clear`.
+- **All parts in one 3MF** (#51): `all_parts=true` on `partsmith_export`
+  and `/export` writes every part laid flat, side by side, one named
+  object each. No bed size is checked.
+
+### Changed
+- Builds, measures, exports, renders and the fit and printability checks
+  run one at a time. REST handlers use a thread pool, OCCT isn't safe on
+  two threads, and tessellation writes to the shape itself. This also
+  stops two builds at once from mixing up their captured output.
+- A build's namespace gains `parts`, `as_part`, `slide_in`, `snap_in`,
+  `hinge`, `screw_in` and `twist_lock`; code that defines its own names
+  still wins. `result = {name: shape}` is now a multi-part design. It
+  used to register the dict itself, with no geometry.
 
 ### Fixed
 - Two saves of one design at the same moment could pick the same version

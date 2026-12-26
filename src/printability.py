@@ -15,8 +15,10 @@ import numpy as np
 import trimesh
 
 from .bed_fit import check_bed_fit
+from .occt import one_at_a_time
 
 
+@one_at_a_time
 def analyze(
     shape: Any,
     min_wall_thickness_mm: float = 0.8,

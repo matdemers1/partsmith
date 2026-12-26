@@ -43,6 +43,8 @@ from matplotlib.collections import PolyCollection  # noqa: E402
 from matplotlib.colors import to_rgb  # noqa: E402
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection  # noqa: E402
 
+from .occt import one_at_a_time  # noqa: E402
+
 # View name -> (elev, azim) for mpl_toolkits.mplot3d.view_init
 VIEW_ANGLES_3D = {
     "front":    (0, -90),
@@ -123,6 +125,7 @@ def _shade_faces(
     return np.hstack([face_rgb, alpha])
 
 
+@one_at_a_time
 def _shape_to_trimesh(shape: Any) -> trimesh.Trimesh:
     """Build123d Shape -> trimesh.Trimesh via STL round-trip on a temp file."""
     from build123d import export_stl

@@ -184,6 +184,38 @@ holes = screw_pattern(
 result = fillet_top_edges(body - holes, radius=1.5)
 ```
 
+## Several parts in one design (unreleased)
+
+Parts that go together (a box and its lid, a clip and its socket) can live
+in one design. Model each where it sits when assembled and end with:
+
+```python
+result = parts(body=body, lid=as_part(lid, print_rotation=(180, 0, 0)))
+```
+
+- **One version is one consistent set**, and shared sizes stay in one place.
+- **Each part on its own**: `part="lid"` on export, measure, 3D render and
+  the printability check. An exported part stands on the bed: its
+  `print_rotation`, else its largest flat face that can touch the bed.
+  `as_modeled=true` keeps the assembly position; `all_parts=true` writes
+  every part laid flat, side by side, in one 3MF.
+- **Everything else** sees the whole assembly as one Compound. A script
+  that ends with one shape is unchanged.
+- **Do they fit?** `partsmith_check_assembly` checks each pair of parts
+  that come close, where they're modeled: `interferes`, `tight` (under
+  `min_clearance_mm`), `touching` (seated, usually intended) or `clear`.
+- **How they go in**: `as_part(..., motion=..., step=...)` records it as
+  plain data, saved with the version. `direction` / `axis` point the way
+  the part travels going in; the same `step` means together.
+
+  ```python
+  lid=as_part(lid, motion=snap_in((0, 0, -1), travel=25)),
+  latch=as_part(latch, motion=slide_in((-1, 0, 0), travel=30)),
+  flap=as_part(flap, motion=hinge(point=(-32, 0, 0), axis=(0, 1, 0), angle=-100)),
+  knob=as_part(knob, motion=screw_in(point=(0, -22, 12), axis=(0, 1, 0), turns=4, pitch=2)),
+  cap=as_part(cap, motion=twist_lock(point=(15, 0, 33), axis=(0, 0, -1), travel=10, angle=45)),
+  ```
+
 ## Design store + versioning
 
 Models live in memory and are wiped on container restart. **Designs**
@@ -232,6 +264,8 @@ designs/bracket/
 | `/export/plate` | POST | Several models on one plate as one 3MF (`names`, `layout`=`arrange`\|`as_modeled`, `gap_mm`, `bed_mm`); placements in `X-Partsmith-Plate` header | v0.4.0 |
 | `/analyze/printability` | POST | Watertight / manifold / min-dimension + bed-fit check (`bed_mm` override) | v0.1 (bed-fit v0.4.0) |
 | `/analyze/fit` | POST | Interference + clearance between two models (`name_a`, `name_b`, `min_clearance_mm`, `offset_b`) | v0.4.0 |
+| `/analyze/assembly` | POST | Fit between the parts of one multi-part model, as assembled (`name`, `min_clearance_mm`, `part_a`, `part_b`) | Unreleased |
+| `/export`, `/model/{name}/measure`, `/render/3d`, `/analyze/printability` | | + `part`, for one part of a multi-part design (`/export` also `as_modeled`, `all_parts`) | Unreleased |
 | `/workspace/{filename}` | GET | Stream a previously-exported file (MCP large-file fallback) | v0.2 |
 | `/design/save` | POST | Save a design version (also executes as a model) | v0.2.4 |
 | `/design/list` | GET | List saved designs (latest of each) | v0.2.4 |
@@ -261,6 +295,8 @@ All prefixed `partsmith_` to avoid collisions in multi-server setups.
 | `partsmith_export_plate` | Several models on one print plate as one 3MF (side-by-side by default) | v0.4.0 |
 | `partsmith_analyze_printability` | Watertight / manifold / min-dimension + **bed-fit** check | v0.2 (bed-fit v0.4.0) |
 | `partsmith_check_fit` | Interference + clearance between two models | v0.4.0 |
+| `partsmith_check_assembly` | Fit between the parts of one multi-part model, pair by pair | Unreleased |
+| `partsmith_export`, `_measure_model`, `_render_3d`, `_analyze_printability` | + `part` (export also `as_modeled`, `all_parts`) | Unreleased |
 | `partsmith_save_design` | Save a design version | v0.2.4 |
 | `partsmith_load_design` | Load + execute a saved design | v0.2.4 |
 | `partsmith_get_design` | Read a saved design's source (no execution) | v0.4.0 |
